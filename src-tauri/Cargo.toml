@@ -24,7 +24,7 @@ rquickjs = "0.9"
 serialport = "4.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 tauri = { version = "2.6.0", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.3.0"
 tauri-plugin-fs = "2.4.0"

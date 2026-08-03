@@ -40,6 +40,7 @@ pub struct TimerScriptContext {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerScriptContext {
+    pub source: String,
     pub id: u8,
     pub code: String,
     pub value: Value,

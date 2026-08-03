@@ -257,7 +257,7 @@ export function useTriggerRules({ schema, serialOpen, showError, setStatus }: Op
   async function previewRule(ruleId: string, triggerValue?: unknown) {
     const rule = rulesRef.current.find((item) => item.id === ruleId);
     const point = schema?.points.find((item) => item.code === rule?.triggerCode);
-    if (!rule || !point) return;
+    if (!rule || (rule.triggerSource === "dp_download" && !point)) return;
     setPreviews((current) => ({ ...current, [ruleId]: { loading: true } }));
     try {
       const raw = await invoke<{
@@ -268,7 +268,14 @@ export function useTriggerRules({ schema, serialOpen, showError, setStatus }: Op
         complete: boolean;
       }>("preview_trigger_rule", {
         rule,
-        triggerValue: triggerValue ?? rule.matchValue ?? defaultTriggerValue(point),
+        triggerValue:
+          triggerValue ??
+          (rule.triggerSource === "dp_download"
+            ? (rule.matchValue ?? defaultTriggerValue(point))
+            : {
+                previousNetworkCode: 2,
+                networkCode: rule.triggerSource === "before_unbind" ? 0 : 4,
+              }),
       });
       setPreviews((current) => ({
         ...current,

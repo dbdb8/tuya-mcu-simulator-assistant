@@ -1,6 +1,7 @@
 import type { TimerDpItem, TimerScriptConfig, TimerScriptResponse } from "../timer/types";
 
 export type TriggerMatchMode = "any" | "equals" | "one_of" | "range";
+export type TriggerSource = "dp_download" | "first_cloud_connected" | "cloud_reconnected" | "before_unbind";
 export type TriggerExecutionMode = "once" | "sequence";
 export type SequenceAction = "replace" | "ignore" | "queue" | "cancel";
 
@@ -9,6 +10,7 @@ export type TriggerRule = {
   name: string;
   groupName: string;
   enabled: boolean;
+  triggerSource: TriggerSource;
   triggerCode: string;
   matchMode: TriggerMatchMode;
   matchValue?: unknown;

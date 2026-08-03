@@ -12,7 +12,7 @@ type TimerContext = {
   state: Record<string, JsonValue>; values: Record<string, JsonValue>;
   schema: { product_key: string; points: Array<{ id: number; code: string; kind: string; property: Record<string, JsonValue> }> };
   network: { code: number; label: string }; task: { id: string; name: string; runCount: number }; preview: boolean;
-  trigger: null | { id: number; code: string; value: JsonValue; receivedAtMs: number; frameIndex: number };
+  trigger: null | { source: "dp_download" | "first_cloud_connected" | "cloud_reconnected" | "before_unbind"; id: number; code: string; value: JsonValue; receivedAtMs: number; frameIndex: number };
   sequence: null | { id: string; group: string; runIndex: number; startedAtMs: number; elapsedMs: number; previousRunAtMs: number | null; isFirstRun: boolean };
 };
 declare function randomInt(min: number, max: number): number;

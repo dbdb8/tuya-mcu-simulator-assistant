@@ -347,21 +347,32 @@ fn preview_trigger_rule(
                 .into(),
         }
     })?;
-    let point = schema.by_code(&rule.trigger_code).ok_or_else(|| AppError {
-        code: "trigger_dp_unknown".into(),
-        title: language.text("触发 DP 不存在", "Unknown trigger DP").into(),
-        message: rule.trigger_code.clone(),
-        detail: "trigger code not found".into(),
-        suggestion: language
-            .text("请重新选择触发 DP。", "Select the trigger DP again.")
-            .into(),
-    })?;
+    let point = if rule.trigger_source == "dp_download" {
+        Some(schema.by_code(&rule.trigger_code).ok_or_else(|| {
+            AppError {
+                code: "trigger_dp_unknown".into(),
+                title: language.text("触发 DP 不存在", "Unknown trigger DP").into(),
+                message: rule.trigger_code.clone(),
+                detail: "trigger code not found".into(),
+                suggestion: language
+                    .text("请重新选择触发 DP。", "Select the trigger DP again.")
+                    .into(),
+            }
+        })?)
+    } else {
+        None
+    };
     let now = trigger_rules::now_ms();
+    let trigger_source = rule.trigger_source.clone();
+    let trigger_code = point
+        .map(|item| item.code.clone())
+        .unwrap_or_else(|| trigger_source.clone());
     let due = DueTriggerRun {
         rule,
         trigger: TriggerDownload {
-            id: point.id,
-            code: point.code.clone(),
+            source: trigger_source,
+            id: point.map(|item| item.id).unwrap_or(0),
+            code: trigger_code,
             value: trigger_value,
             received_at_ms: now,
             frame_index: 0,

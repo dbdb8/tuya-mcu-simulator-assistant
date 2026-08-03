@@ -49,6 +49,9 @@ pub struct TriggerRule {
     pub group_name: String,
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default = "dp_download_source")]
+    pub trigger_source: String,
+    #[serde(default)]
     pub trigger_code: String,
     #[serde(default = "any_match")]
     pub match_mode: String,
@@ -96,6 +99,7 @@ pub struct TriggerRule {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerDownload {
+    pub source: String,
     pub id: u8,
     pub code: String,
     pub value: Value,
@@ -285,6 +289,24 @@ impl TriggerEngine {
     }
 
     pub fn handle_download(&mut self, trigger: TriggerDownload, now_ms: u64) -> Vec<String> {
+        self.handle_trigger(trigger, now_ms)
+    }
+
+    pub fn handle_lifecycle(&mut self, source: &str, value: Value, now_ms: u64) -> Vec<String> {
+        self.handle_trigger(
+            TriggerDownload {
+                source: source.to_string(),
+                id: 0,
+                code: source.to_string(),
+                value,
+                received_at_ms: now_ms,
+                frame_index: 0,
+            },
+            now_ms,
+        )
+    }
+
+    fn handle_trigger(&mut self, trigger: TriggerDownload, now_ms: u64) -> Vec<String> {
         if !self.master_enabled {
             return Vec::new();
         }
@@ -294,8 +316,10 @@ impl TriggerEngine {
             .filter(|rule| {
                 rule.enabled
                     && !self.rule_errors.contains_key(&rule.id)
-                    && rule.trigger_code == trigger.code
-                    && matches_value(rule, &trigger.value)
+                    && rule.trigger_source == trigger.source
+                    && (rule.trigger_source != "dp_download"
+                        || (rule.trigger_code == trigger.code
+                            && matches_value(rule, &trigger.value)))
             })
             .cloned()
             .collect();
@@ -595,6 +619,7 @@ pub fn generate_run(
                     run_index: due.rule.trigger_count + 1,
                     now_ms: now_ms(),
                     trigger: Some(TriggerScriptContext {
+                        source: due.trigger.source.clone(),
                         id: due.trigger.id,
                         code: due.trigger.code.clone(),
                         value: due.trigger.value.clone(),
@@ -637,7 +662,7 @@ pub fn generate_run(
         let raw_value = if item.value_mode == "random" {
             random_value(item, point)?
         } else {
-            let values = split_values(&item.manual_values);
+            let values = split_values(point, &item.manual_values);
             if values.is_empty() {
                 return Err(format!("{} has no manual values", item.dp_code));
             }
@@ -697,10 +722,28 @@ pub fn collect_rule_errors(rules: &[TriggerRule], schema: &DpSchema) -> HashMap<
 }
 
 fn validate_rule(rule: &TriggerRule, schema: &DpSchema) -> Result<(), String> {
-    let trigger = schema
-        .by_code(&rule.trigger_code)
-        .ok_or_else(|| format!("unknown trigger DP: {}", rule.trigger_code))?;
-    validate_match(rule, trigger)?;
+    match rule.trigger_source.as_str() {
+        "dp_download" => {
+            let trigger = schema
+                .by_code(&rule.trigger_code)
+                .ok_or_else(|| format!("unknown trigger DP: {}", rule.trigger_code))?;
+            validate_match(rule, trigger)?;
+        }
+        "first_cloud_connected" | "cloud_reconnected" => {}
+        "before_unbind" => {
+            // 解绑前只有当前串口帧处理窗口仍可可靠上报，因此限制为零延迟单次响应。
+            if rule.execution_mode != "once"
+                || rule.delay_mode != "fixed"
+                || rule.delay_seconds != 0.0
+            {
+                return Err(format!(
+                    "{} before-unbind rule must be a zero-delay one-time response",
+                    rule.name
+                ));
+            }
+        }
+        source => return Err(format!("unknown trigger source: {source}")),
+    }
     if rule.execution_mode == "sequence"
         && rule.sequence_action != "cancel"
         && rule.generation_mode != "script"
@@ -738,7 +781,7 @@ fn validate_rule(rule: &TriggerRule, schema: &DpSchema) -> Result<(), String> {
                 timer_script::normalize_value(point, value, AppLanguage::ZhCn)
                     .map_err(|error| error.detail)?;
             } else {
-                let values = split_values(&item.manual_values);
+                let values = split_values(point, &item.manual_values);
                 if values.is_empty() {
                     return Err(format!("{} has no manual values", item.dp_code));
                 }
@@ -831,7 +874,7 @@ fn random_value(item: &TriggerDpItem, point: &DpPoint) -> Result<Value, String> 
             Ok(json!(min + fastrand::usize(..=slots) as i64 * step))
         }
         DpKind::String => {
-            let candidates = split_values(&item.random_candidates);
+            let candidates = split_values(point, &item.random_candidates);
             if candidates.is_empty() {
                 Ok(json!(format!("trigger-{}", fastrand::u32(..))))
             } else {
@@ -839,7 +882,7 @@ fn random_value(item: &TriggerDpItem, point: &DpPoint) -> Result<Value, String> 
             }
         }
         DpKind::Raw => {
-            let candidates = split_values(&item.random_candidates);
+            let candidates = split_values(point, &item.random_candidates);
             if candidates.is_empty() {
                 Err(format!("{} requires Raw candidates", point.code))
             } else {
@@ -872,9 +915,27 @@ fn parse_token(point: &DpPoint, token: &str) -> Result<Value, String> {
     }
 }
 
-fn split_values(text: &str) -> Vec<String> {
+fn split_values(point: &DpPoint, text: &str) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if point.kind == DpKind::String {
+        // String DP 常承载 JSON；完整 object/array 必须作为单值，不能按字段逗号拆成多次上报。
+        if serde_json::from_str::<Value>(trimmed)
+            .is_ok_and(|value| value.is_object() || value.is_array())
+        {
+            return vec![trimmed.to_string()];
+        }
+        return text
+            .lines()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+            .collect();
+    }
     text.lines()
-        .flat_map(|line| line.split(','))
+        .flat_map(|line| line.split([',', '，']))
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToString::to_string)
@@ -924,6 +985,9 @@ fn batch_mode() -> String {
 fn items_mode() -> String {
     "items".into()
 }
+fn dp_download_source() -> String {
+    "dp_download".into()
+}
 fn one_second() -> f64 {
     1.0
 }
@@ -939,6 +1003,7 @@ mod tests {
             name: action.into(),
             group_name: "test".into(),
             enabled: true,
+            trigger_source: "dp_download".into(),
             trigger_code: "control".into(),
             match_mode: "equals".into(),
             match_value: Some(json!(action)),
@@ -983,6 +1048,7 @@ mod tests {
 
     fn download(value: &str) -> TriggerDownload {
         TriggerDownload {
+            source: "dp_download".into(),
             id: 1,
             code: "control".into(),
             value: json!(value),
@@ -1022,6 +1088,26 @@ mod tests {
     }
 
     #[test]
+    fn string_values_preserve_json_and_commas() {
+        let point = DpPoint {
+            id: 3,
+            code: "event_detail".into(),
+            name: "event detail".into(),
+            mode: "ro".into(),
+            kind: DpKind::String,
+            default_value: None,
+            property: json!({"type":"string","maxlen":255}),
+        };
+        let json = r#"{"duration_s":0,"end_ts":1784615540,"reason":"threshold","seq":217}"#;
+        assert_eq!(split_values(&point, json), vec![json]);
+        assert_eq!(split_values(&point, "hello,world"), vec!["hello,world"]);
+        assert_eq!(
+            split_values(&point, "first\nsecond"),
+            vec!["first", "second"]
+        );
+    }
+
+    #[test]
     fn replace_and_cancel_sequence_group() {
         let mut engine = TriggerEngine::default();
         engine.set_rules(vec![rule("up"), rule("down"), rule("stop")]);
@@ -1042,6 +1128,42 @@ mod tests {
         engine.set_rules(vec![rule("up")]);
         engine.set_master(true);
         assert!(engine.handle_download(download("stop"), 1000).is_empty());
+    }
+
+    #[test]
+    fn lifecycle_rule_matches_only_its_source() {
+        let mut lifecycle = rule("lifecycle");
+        lifecycle.trigger_source = "cloud_reconnected".into();
+        lifecycle.execution_mode = "once".into();
+        lifecycle.max_runs = None;
+        let mut engine = TriggerEngine::default();
+        engine.set_rules(vec![lifecycle]);
+        engine.set_master(true);
+
+        assert!(engine
+            .handle_download(download("lifecycle"), 1000)
+            .is_empty());
+        assert_eq!(
+            engine.handle_lifecycle(
+                "cloud_reconnected",
+                json!({"previousNetworkCode":2,"networkCode":4}),
+                1100,
+            ),
+            vec!["lifecycle"]
+        );
+        assert_eq!(engine.pending.len(), 1);
+    }
+
+    #[test]
+    fn before_unbind_requires_immediate_one_time_response() {
+        let mut before_unbind = rule("before-unbind");
+        before_unbind.trigger_source = "before_unbind".into();
+        assert!(validate_rule(&before_unbind, &schema()).is_err());
+
+        before_unbind.execution_mode = "once".into();
+        before_unbind.delay_mode = "fixed".into();
+        before_unbind.delay_seconds = 0.0;
+        assert!(validate_rule(&before_unbind, &schema()).is_ok());
     }
 
     #[test]

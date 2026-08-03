@@ -12,6 +12,9 @@ import type {
 } from "./types";
 import { formatLogTimeForFilename } from "../../utils/log-utils";
 import i18n from "../../i18n";
+import { splitDpValues, splitValues } from "./value-parser";
+
+export { splitDpValues, splitValues } from "./value-parser";
 
 export function defaultTimerItem(point: DpPoint): TimerDpItem {
   const defaults = valueRange(point);
@@ -115,7 +118,7 @@ export function validateTimerTaskConfig(task: TimerTask, schema: DpSchema | null
     const point = schema.points.find((dp) => dp.code === item.dpCode);
     if (!point) return timerConfigError(task, i18n.t("timerValidation.missingDp", { code: item.dpCode }));
     if (item.valueMode === "manual") {
-      const values = splitValues(item.manualValues);
+      const values = splitDpValues(point, item.manualValues);
       if (values.length === 0)
         return timerConfigError(task, i18n.t("timerValidation.emptyManual", { id: point.id }));
       for (const token of values) {
@@ -155,7 +158,7 @@ export function timerItemError(item: TimerDpItem, schema: DpSchema | null) {
   const point = schema.points.find((dp) => dp.code === item.dpCode);
   if (!point) return i18n.t("timerValidation.missingDp", { code: item.dpCode });
   if (item.valueMode === "manual") {
-    const values = splitValues(item.manualValues);
+    const values = splitDpValues(point, item.manualValues);
     if (values.length === 0) return i18n.t("timerValidation.emptyManual", { id: point.id });
     for (const token of values) {
       const error = validateDpToken(point, token);
@@ -238,7 +241,7 @@ export function buildTimerPatches(task: TimerTask, schema: DpSchema) {
 }
 
 export function nextManualValue(item: TimerDpItem, point: DpPoint) {
-  const tokens = splitValues(item.manualValues);
+  const tokens = splitDpValues(point, item.manualValues);
   const values = tokens.length ? tokens : [defaultManualValue(point)];
   const token = values[item.manualIndex % values.length] ?? values[0] ?? "";
   // 手动轮询的索引保存在任务配置里，下一轮继续取下一个候选值。
@@ -260,7 +263,7 @@ export function randomDpValue(item: TimerDpItem, point: DpPoint) {
       defaults.step,
     );
   }
-  const candidates = splitValues(item.randomCandidates ?? "");
+  const candidates = splitDpValues(point, item.randomCandidates ?? "");
   if (point.kind === "raw") return candidates.length ? candidates[randomInt(0, candidates.length - 1)] : "";
   return candidates.length
     ? candidates[randomInt(0, candidates.length - 1)]
@@ -278,13 +281,6 @@ export function parseDpToken(point: DpPoint, token: string) {
     return Number.isFinite(index) && range[index] ? range[index] : text;
   }
   return text;
-}
-
-export function splitValues(text: string) {
-  return text
-    .split(/[\n,，]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
 }
 
 export function enumRange(point: DpPoint) {

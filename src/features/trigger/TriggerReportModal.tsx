@@ -178,6 +178,14 @@ export function TriggerReportModal(props: Props) {
                         key={rule.id}
                         rule={rule}
                         collapsed={collapsedRules[rule.id] ?? true}
+                        onGroupChange={(nextGroupName) => {
+                          setCollapsedGroups((current) => ({
+                            ...current,
+                            // 触发规则分组同样按名称记录折叠状态，编辑名称时需要保持当前展开状态。
+                            [nextGroupName]: current[groupName] ?? true,
+                          }));
+                          props.onPatch(rule.id, { groupName: nextGroupName });
+                        }}
                         onToggle={() =>
                           setCollapsedRules((current) => ({
                             ...current,
@@ -200,13 +208,22 @@ function TriggerRuleCard({
   rule,
   collapsed,
   onToggle,
+  onGroupChange,
   ...props
-}: Props & { rule: TriggerRule; collapsed: boolean; onToggle: () => void }) {
+}: Props & {
+  rule: TriggerRule;
+  collapsed: boolean;
+  onToggle: () => void;
+  onGroupChange: (groupName: string) => void;
+}) {
   const { t } = useTranslation();
   const error = triggerRuleError(rule, props.schema);
   const runtimeError = props.runtime?.ruleErrors[rule.id];
   const point = props.schema?.points.find((item) => item.code === rule.triggerCode);
-  const previewValue = rule.matchValue ?? defaultTriggerValue(point);
+  const previewValue =
+    rule.triggerSource === "dp_download"
+      ? (rule.matchValue ?? defaultTriggerValue(point))
+      : { previousNetworkCode: 2, networkCode: rule.triggerSource === "before_unbind" ? 0 : 4 };
   return (
     <article className={`timer-card ${collapsed ? "collapsed" : ""}`}>
       <div className="timer-card-head">
@@ -260,50 +277,85 @@ function TriggerRuleCard({
             <div className="trigger-options">
               <label>
                 <span>{t("timer.group")}</span>
-                <input
-                  value={rule.groupName}
-                  onChange={(event) => props.onPatch(rule.id, { groupName: event.target.value })}
-                />
+                <input value={rule.groupName} onChange={(event) => onGroupChange(event.target.value)} />
               </label>
               <label>
-                <span>{t("trigger.triggerDp")}</span>
-                <DpSelect
-                  points={props.schema?.points ?? []}
-                  value={rule.triggerCode}
-                  onChange={(code) => {
-                    const next = props.schema?.points.find((item) => item.code === code);
+                <span>{t("trigger.triggerSource")}</span>
+                <select
+                  value={rule.triggerSource}
+                  onChange={(event) => {
+                    const triggerSource = event.target.value as TriggerRule["triggerSource"];
                     props.onPatch(rule.id, {
-                      triggerCode: code,
-                      matchValue: defaultTriggerValue(next),
-                      matchValues: [],
+                      triggerSource,
+                      ...(triggerSource === "before_unbind"
+                        ? {
+                            executionMode: "once" as const,
+                            delayMode: "fixed" as const,
+                            delaySeconds: 0,
+                          }
+                        : {}),
                     });
                   }}
-                />
-              </label>
-              <label>
-                <span>{t("trigger.matchMode")}</span>
-                <select
-                  value={rule.matchMode}
-                  onChange={(event) =>
-                    props.onPatch(rule.id, { matchMode: event.target.value as TriggerRule["matchMode"] })
-                  }
                 >
-                  <option value="any">{t("trigger.matchAny")}</option>
-                  <option value="equals">{t("trigger.matchEquals")}</option>
-                  <option value="one_of">{t("trigger.matchOneOf")}</option>
-                  {point?.kind === "value" || point?.kind === "bitmap" ? (
-                    <option value="range">{t("trigger.matchRange")}</option>
-                  ) : null}
+                  <option value="dp_download">{t("trigger.sourceDpDownload")}</option>
+                  <option value="first_cloud_connected">{t("trigger.sourceFirstCloud")}</option>
+                  <option value="cloud_reconnected">{t("trigger.sourceReconnect")}</option>
+                  <option value="before_unbind">{t("trigger.sourceBeforeUnbind")}</option>
                 </select>
               </label>
-              <div className="trigger-field">
-                <span>{t("trigger.matchValueLabel")}</span>
-                <MatchEditor rule={rule} point={point} onPatch={(patch) => props.onPatch(rule.id, patch)} />
-              </div>
+              {rule.triggerSource === "dp_download" ? (
+                <>
+                  <label>
+                    <span>{t("trigger.triggerDp")}</span>
+                    <DpSelect
+                      points={props.schema?.points ?? []}
+                      value={rule.triggerCode}
+                      onChange={(code) => {
+                        const next = props.schema?.points.find((item) => item.code === code);
+                        props.onPatch(rule.id, {
+                          triggerCode: code,
+                          matchValue: defaultTriggerValue(next),
+                          matchValues: [],
+                        });
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("trigger.matchMode")}</span>
+                    <select
+                      value={rule.matchMode}
+                      onChange={(event) =>
+                        props.onPatch(rule.id, { matchMode: event.target.value as TriggerRule["matchMode"] })
+                      }
+                    >
+                      <option value="any">{t("trigger.matchAny")}</option>
+                      <option value="equals">{t("trigger.matchEquals")}</option>
+                      <option value="one_of">{t("trigger.matchOneOf")}</option>
+                      {point?.kind === "value" || point?.kind === "bitmap" ? (
+                        <option value="range">{t("trigger.matchRange")}</option>
+                      ) : null}
+                    </select>
+                  </label>
+                  <div className="trigger-field">
+                    <span>{t("trigger.matchValueLabel")}</span>
+                    <MatchEditor
+                      rule={rule}
+                      point={point}
+                      onPatch={(patch) => props.onPatch(rule.id, patch)}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="trigger-field trigger-source-hint">
+                  <span>{t("trigger.lifecycleCondition")}</span>
+                  <small>{t(`trigger.${rule.triggerSource}Hint`)}</small>
+                </div>
+              )}
               <label>
                 <span>{t("trigger.executionMode")}</span>
                 <select
                   value={rule.executionMode}
+                  disabled={rule.triggerSource === "before_unbind"}
                   onChange={(event) =>
                     props.onPatch(rule.id, {
                       executionMode: event.target.value as TriggerRule["executionMode"],
@@ -331,15 +383,22 @@ function TriggerRuleCard({
           <section className="trigger-section">
             <div className="trigger-section-title">{t("trigger.scheduleSection")}</div>
             <div className="timer-grid trigger-timing-grid">
-              <TimingEditor
-                title={t("trigger.firstDelay")}
-                mode={rule.delayMode}
-                fixed={rule.delaySeconds}
-                min={rule.delayMinSeconds}
-                max={rule.delayMaxSeconds}
-                fieldPrefix="delay"
-                onChange={(patch) => props.onPatch(rule.id, patch as Partial<TriggerRule>)}
-              />
+              {rule.triggerSource === "before_unbind" ? (
+                <div className="trigger-field trigger-source-hint">
+                  <span>{t("trigger.firstDelay")}</span>
+                  <small>{t("trigger.beforeUnbindImmediateHint")}</small>
+                </div>
+              ) : (
+                <TimingEditor
+                  title={t("trigger.firstDelay")}
+                  mode={rule.delayMode}
+                  fixed={rule.delaySeconds}
+                  min={rule.delayMinSeconds}
+                  max={rule.delayMaxSeconds}
+                  fieldPrefix="delay"
+                  onChange={(patch) => props.onPatch(rule.id, patch as Partial<TriggerRule>)}
+                />
+              )}
               {rule.executionMode === "sequence" ? (
                 <TimingEditor
                   title={t("timer.interval")}

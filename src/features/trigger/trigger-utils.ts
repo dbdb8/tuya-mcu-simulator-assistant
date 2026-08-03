@@ -22,6 +22,7 @@ export function defaultTriggerRule(schema: DpSchema | null, number: number): Tri
     name: i18n.t("trigger.defaultRule", { number }),
     groupName: i18n.t("trigger.defaultGroup"),
     enabled: false,
+    triggerSource: "dp_download",
     triggerCode: point?.code ?? "",
     matchMode: "any",
     matchValue: defaultTriggerValue(point),
@@ -53,6 +54,11 @@ export function normalizeTriggerRule(raw: Partial<TriggerRule>, schema?: DpSchem
     ...raw,
     id: raw.id || makeId("trigger"),
     enabled: Boolean(raw.enabled),
+    triggerSource: ["first_cloud_connected", "cloud_reconnected", "before_unbind"].includes(
+      String(raw.triggerSource),
+    )
+      ? (raw.triggerSource as TriggerRule["triggerSource"])
+      : "dp_download",
     matchValues: Array.isArray(raw.matchValues) ? raw.matchValues : [],
     maxRuns: typeof raw.maxRuns === "number" && raw.maxRuns > 0 ? raw.maxRuns : null,
     maxDurationSeconds:
@@ -95,14 +101,24 @@ export function parseTriggerInput(point: DpPoint | undefined, text: string): unk
 }
 
 export function triggerRuleError(rule: TriggerRule, schema: DpSchema | null): string {
-  const trigger = schema?.points.find((point) => point.code === rule.triggerCode);
-  if (!trigger) return i18n.t("triggerValidation.triggerMissing");
-  if (rule.matchMode === "equals" && rule.matchValue === undefined)
-    return i18n.t("triggerValidation.matchValue");
-  if (rule.matchMode === "one_of" && rule.matchValues.length === 0)
-    return i18n.t("triggerValidation.matchValues");
-  if (rule.matchMode === "range" && (!(rule.matchMin! <= rule.matchMax!) || !Number.isFinite(rule.matchMin)))
-    return i18n.t("triggerValidation.matchRange");
+  if (rule.triggerSource === "dp_download") {
+    const trigger = schema?.points.find((point) => point.code === rule.triggerCode);
+    if (!trigger) return i18n.t("triggerValidation.triggerMissing");
+    if (rule.matchMode === "equals" && rule.matchValue === undefined)
+      return i18n.t("triggerValidation.matchValue");
+    if (rule.matchMode === "one_of" && rule.matchValues.length === 0)
+      return i18n.t("triggerValidation.matchValues");
+    if (
+      rule.matchMode === "range" &&
+      (!(rule.matchMin! <= rule.matchMax!) || !Number.isFinite(rule.matchMin))
+    )
+      return i18n.t("triggerValidation.matchRange");
+  }
+  if (
+    rule.triggerSource === "before_unbind" &&
+    (rule.executionMode !== "once" || rule.delayMode !== "fixed" || rule.delaySeconds !== 0)
+  )
+    return i18n.t("triggerValidation.beforeUnbindImmediate");
   if (rule.delayMode === "fixed" && rule.delaySeconds < 0) return i18n.t("triggerValidation.delay");
   if (rule.delayMode === "random" && rule.delayMinSeconds > rule.delayMaxSeconds)
     return i18n.t("triggerValidation.delayRange");

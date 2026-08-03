@@ -1,7 +1,7 @@
 import type { DpPoint } from "../../types";
 import type { TimerDpItem, TimerTask, TimingMode } from "../timer/types";
 import { enumDisplayValue } from "./dp-utils";
-import { splitValues, valueRange } from "../timer/timer-utils";
+import { splitDpValues, valueRange } from "../timer/timer-utils";
 import { useTranslation } from "react-i18next";
 
 export function DpRow({
@@ -154,7 +154,7 @@ export function ManualValueEditor({
   onChange: (patch: Partial<TimerDpItem>) => void;
 }) {
   const { t } = useTranslation();
-  const values = splitValues(item.manualValues);
+  const values = splitDpValues(point, item.manualValues);
   const current = values.length ? (item.manualIndex % values.length) + 1 : 0;
   const preview = values.slice(0, 5).join(" -> ");
   return (
@@ -162,7 +162,9 @@ export function ManualValueEditor({
       <textarea
         className="timer-value-input"
         value={item.manualValues}
-        placeholder={t("timer.manualPlaceholder")}
+        placeholder={t(
+          point?.kind === "string" ? "timer.stringManualPlaceholder" : "timer.manualPlaceholder",
+        )}
         rows={3}
         onChange={(event) => onChange({ manualValues: event.target.value, manualIndex: 0 })}
       />

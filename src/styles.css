@@ -501,6 +501,11 @@ h3 {
   font-size: 12px;
 }
 
+.trigger-source-hint small {
+  color: #91a2b6;
+  line-height: 1.45;
+}
+
 .sequence-options {
   grid-template-columns: repeat(4, minmax(150px, 1fr));
 }

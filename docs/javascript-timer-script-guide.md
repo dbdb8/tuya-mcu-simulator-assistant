@@ -82,7 +82,7 @@ function generate(ctx) {
 
 脚本用于“触发上报”时还会提供：
 
-- `ctx.trigger`：本次下发的 `id/code/value/receivedAtMs/frameIndex`。
+- `ctx.trigger`：触发上下文，包含 `source/id/code/value/receivedAtMs/frameIndex`。`source` 可为 `dp_download`、`first_cloud_connected`、`cloud_reconnected` 或 `before_unbind`；生命周期触发时 `value` 包含迁移前后的网络状态码。
 - `ctx.sequence`：周期序列的 ID、分组、执行序号、开始时间、已运行时间和上次执行时间；单次响应时为 `null`。
 - 返回 `complete=true`：本次成功上报后结束周期序列。
 

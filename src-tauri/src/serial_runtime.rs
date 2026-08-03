@@ -220,6 +220,7 @@ fn run_loop(
     let mut buf = [0u8; 512];
     let mut heartbeat_seen = false;
     let mut reset_pairing_session = false;
+    let mut network_lifecycle = NetworkLifecycleTracker::default();
     let mut raw_bytes_without_frame = 0usize;
     let mut last_frame_diagnostic = Instant::now() - Duration::from_secs(10);
 
@@ -260,6 +261,37 @@ fn run_loop(
                         describe_frame(&schema, "rx", frame.command, &frame.payload, language),
                     );
                     emit_log(&app, "rx", &title, Some(frame.command), &raw_frame, false);
+                    if matches!(frame.command, CMD_WIFI_STATE | CMD_GET_WIFI_STATUS) {
+                        if let Some(code) = frame.payload.first().copied() {
+                            let previous_code = network_lifecycle.previous_code;
+                            let events = network_lifecycle.observe(code);
+                            for event in events {
+                                let matched = state.trigger_engine.lock().handle_lifecycle(
+                                    event,
+                                    serde_json::json!({
+                                        "previousNetworkCode": previous_code,
+                                        "networkCode": code,
+                                    }),
+                                    now_ms(),
+                                );
+                                if !matched.is_empty() {
+                                    emit_lifecycle_trigger_log(
+                                        &app,
+                                        event,
+                                        previous_code,
+                                        code,
+                                        &matched,
+                                        *state.language.lock(),
+                                    );
+                                    emit_trigger_runtime_state(&app, &state);
+                                }
+                                if event == "before_unbind" {
+                                    // 配网态 ACK 发出后云链路通常已经不可用，零延迟解绑前规则必须先抢在 ACK 前写入串口。
+                                    process_due_trigger_runs(&mut port, &app, &schema, &state)?;
+                                }
+                            }
+                        }
+                    }
                     let response_frames = handle_frame(
                         &schema,
                         &state,
@@ -474,6 +506,7 @@ fn handle_dp_download(
                 .iter()
                 .find(|report| report.id == id)
                 .map(|report| TriggerDownload {
+                    source: "dp_download".into(),
                     id,
                     code: point.code.clone(),
                     value: report.value.clone(),
@@ -555,6 +588,70 @@ fn emit_dp_download_log(
         }
     };
     emit_log(app, "rx", &title, Some(CMD_DP_DOWNLOAD), payload, false);
+}
+
+#[derive(Debug, Default)]
+struct NetworkLifecycleTracker {
+    previous_code: Option<u8>,
+    bound_once: bool,
+}
+
+impl NetworkLifecycleTracker {
+    fn observe(&mut self, code: u8) -> Vec<&'static str> {
+        let previous = self.previous_code;
+        let mut events = Vec::new();
+        if code == 0x04 && previous != Some(0x04) {
+            if self.bound_once {
+                events.push("cloud_reconnected");
+            } else {
+                events.push("first_cloud_connected");
+                self.bound_once = true;
+            }
+        }
+        if self.bound_once
+            && matches!(code, 0x00 | 0x01)
+            && !matches!(previous, None | Some(0x00) | Some(0x01))
+        {
+            events.push("before_unbind");
+            // 进入配网态视为当前绑定周期结束，下一次 0x04 应重新识别为首次绑定连云。
+            self.bound_once = false;
+        }
+        self.previous_code = Some(code);
+        events
+    }
+}
+
+fn emit_lifecycle_trigger_log(
+    app: &AppHandle,
+    source: &str,
+    previous_code: Option<u8>,
+    code: u8,
+    matched: &[String],
+    language: AppLanguage,
+) {
+    let event = match (source, language) {
+        ("first_cloud_connected", AppLanguage::ZhCn) => "首次绑定连云",
+        ("first_cloud_connected", AppLanguage::EnUs) => "first cloud connection",
+        ("cloud_reconnected", AppLanguage::ZhCn) => "断网后重新连云",
+        ("cloud_reconnected", AppLanguage::EnUs) => "cloud reconnection",
+        ("before_unbind", AppLanguage::ZhCn) => "解绑前",
+        ("before_unbind", AppLanguage::EnUs) => "before unbind",
+        _ => source,
+    };
+    let previous = previous_code
+        .map(|value| format!("0x{value:02X}"))
+        .unwrap_or_else(|| "--".into());
+    let title = match language {
+        AppLanguage::ZhCn => format!(
+            "生命周期触发：{event}，网络 {previous} -> 0x{code:02X}，匹配 {}",
+            matched.join("、")
+        ),
+        AppLanguage::EnUs => format!(
+            "Lifecycle trigger: {event}, network {previous} -> 0x{code:02X}, matched {}",
+            matched.join(", ")
+        ),
+    };
+    emit_log(app, "rx", &title, Some(CMD_WIFI_STATE), &[], false);
 }
 
 fn process_due_trigger_runs(
@@ -1726,6 +1823,17 @@ mod wifi_flow_tests {
     use super::*;
     use crate::dp_schema::DpPoint;
     use serde_json::json;
+
+    #[test]
+    fn network_lifecycle_distinguishes_first_connect_reconnect_and_unbind() {
+        let mut tracker = NetworkLifecycleTracker::default();
+        assert!(tracker.observe(0x00).is_empty());
+        assert_eq!(tracker.observe(0x04), vec!["first_cloud_connected"]);
+        assert!(tracker.observe(0x02).is_empty());
+        assert_eq!(tracker.observe(0x04), vec!["cloud_reconnected"]);
+        assert_eq!(tracker.observe(0x01), vec!["before_unbind"]);
+        assert_eq!(tracker.observe(0x04), vec!["first_cloud_connected"]);
+    }
 
     #[test]
     fn product_info_uses_debugfile_config_mode() {

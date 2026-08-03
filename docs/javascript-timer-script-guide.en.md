@@ -80,7 +80,7 @@ When `skip` is not `true`, `reports` must contain at least one DP. A code may ap
 
 Scripts used by Triggered Reports also receive:
 
-- `ctx.trigger`: the downloaded `id`, `code`, `value`, `receivedAtMs`, and `frameIndex`.
+- `ctx.trigger`: trigger context with `source`, `id`, `code`, `value`, `receivedAtMs`, and `frameIndex`. `source` is `dp_download`, `first_cloud_connected`, `cloud_reconnected`, or `before_unbind`; lifecycle values include the previous and current network codes.
 - `ctx.sequence`: sequence ID, group, run index, start/elapsed time, and previous run time; `null` for one-time responses.
 - Return `complete=true` to end a periodic sequence after the current successful report.
 

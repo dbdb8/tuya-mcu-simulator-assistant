@@ -105,7 +105,18 @@ export function useTimerTasks({ schema, serialOpen, network, showError, setStatu
   }
 
   function patchTimerTask(taskId: string, patch: Partial<TimerTask>) {
-    setTimerTasks((current) => current.map((task) => (task.id === taskId ? { ...task, ...patch } : task)));
+    const currentTask = tasksRef.current.find((task) => task.id === taskId);
+    if (!currentTask) return;
+    if (patch.groupName !== undefined && patch.groupName !== currentTask.groupName) {
+      setCollapsedGroups((current) => ({
+        ...current,
+        // 分组名是折叠状态的 key；重命名时继承旧状态，避免用户每输入一个字符分组就恢复默认收起。
+        [patch.groupName!]: current[currentTask.groupName] ?? true,
+      }));
+    }
+    const nextTasks = tasksRef.current.map((task) => (task.id === taskId ? { ...task, ...patch } : task));
+    tasksRef.current = nextTasks;
+    setTimerTasks(nextTasks);
   }
 
   function duplicateTimerTask(taskId: string) {
